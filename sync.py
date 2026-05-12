@@ -319,6 +319,10 @@ def process_bottle(record: dict, bb_child_id: int, cfg: dict) -> bool:
     amount_oz = bottle.get("amount")
     amount_ml = round(amount_oz * OZ_TO_ML, 1) if amount_oz is not None else None
     bottle_type = cfg.get("babybuddy", {}).get("bottle_type", "breast milk")
+    comments = bottle["comments"] or "No Comments"
+
+    notes = f"Bottle: {amount_oz} oz ({amount_ml} ml)" if amount_oz is not None else "Bottle feed" + f": {comments}"
+
     payload = {
         "child": bb_child_id,
         "start": recorded_at,
@@ -326,7 +330,7 @@ def process_bottle(record: dict, bb_child_id: int, cfg: dict) -> bool:
         "type": bottle_type,
         "method": "bottle",
         "amount": amount_ml,
-        "notes": f"Bottle: {amount_oz} oz ({amount_ml} ml)" if amount_oz is not None else "Bottle feed",
+        "notes": notes,
     }
     log.info("  → Bottle feed: %s oz = %s ml at %s", amount_oz, amount_ml, recorded_at)
     return bb_post(cfg, "feedings", payload)
