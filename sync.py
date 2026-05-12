@@ -10,7 +10,7 @@ import logging
 import os
 import sys
 import time
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timezone, timedelta
 from pathlib import Path
 from typing import Optional
 
@@ -275,18 +275,22 @@ def process_sleep(record: dict, bb_child_id: int, cfg: dict) -> bool:
 
     notes = f"Nursery Nap: {sleep.get('comments') or 'No Comments'}"
 
-    # recordedAt gives us the actual date; startTime/endTime are ms since midnight on that date
-    record_date = iso_to_datetime(sleep["recordedAt"]).strftime("%Y-%m-%d")
-    start_str = ms_to_time(start_ms)
-    end_str = ms_to_time(end_ms)
+    # Ovivio stores startTime/endTime as ms since midnight in local time.
+    # We use the system timezone to interpret them, then convert to UTC for Baby Buddy.
+    recorded_at = iso_to_datetime(sleep["recordedAt"])
+    local_date = recorded_at.astimezone().date()  # system local date
+    local_midnight = datetime(local_date.year, local_date.month, local_date.day).astimezone()
+    start_utc = (local_midnight + timedelta(milliseconds=start_ms)).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    end_utc = (local_midnight + timedelta(milliseconds=end_ms)).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
     payload = {
         "child": bb_child_id,
-        "start": f"{record_date}T{start_str}Z",
-        "end": f"{record_date}T{end_str}Z",
+        "start": start_utc,
+        "end": end_utc,
         "nap": True,
         "notes": notes,
     }
-    log.info("  → Sleep %s %s → %s", record_date, start_str, end_str)
+    log.info("  → Sleep %s → %s (UTC)", start_utc, end_utc)
     return bb_post(cfg, "sleep", payload)
 
 
