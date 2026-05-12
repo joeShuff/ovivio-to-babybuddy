@@ -405,20 +405,34 @@ def run_once(cfg: dict) -> None:
         sync_child(cfg, ovivio_child_id, bb_child_id, today)
 
 
+def seconds_until_next_hour() -> int:
+    """Return the number of seconds until the top of the next hour."""
+    now = datetime.now()
+    seconds_past = now.minute * 60 + now.second
+    return 3600 - seconds_past
+
+
 def main() -> None:
     log.info("Ovivio → Baby Buddy sync starting")
     cfg = load_config()
 
-    interval_seconds = int(cfg.get("poll_interval_seconds", 3600))
-    log.info("Poll interval: %ds", interval_seconds)
+    # Run immediately on startup
+    try:
+        run_once(cfg)
+    except Exception as exc:
+        log.exception("Unexpected error during sync: %s", exc)
 
+    # Then run on the hour, every hour
     while True:
+        wait = seconds_until_next_hour()
+        now = datetime.now()
+        next_hour = (now.hour + 1) % 24
+        log.info("Next sync at %02d:00 (in %ds) …", next_hour, wait)
+        time.sleep(wait)
         try:
             run_once(cfg)
         except Exception as exc:
             log.exception("Unexpected error during sync: %s", exc)
-        log.info("Sleeping %ds until next check …", interval_seconds)
-        time.sleep(interval_seconds)
 
 
 if __name__ == "__main__":

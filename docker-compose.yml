@@ -1,6 +1,6 @@
 services:
   ovivio-sync:
-    image: ghcr.io/joeShuff/ovivio-to-babybuddy:latest
+    image: ghcr.io/joeshuff/ovivio-to-babybuddy:latest
     container_name: ovivio-sync
     restart: unless-stopped
     volumes:

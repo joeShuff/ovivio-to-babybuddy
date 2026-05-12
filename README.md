@@ -17,7 +17,7 @@ Automatically syncs your child's nursery diary from [Ovivio](https://ovivio.com)
 Images are published to GitHub Container Registry on every push to `main` and on version tags:
 
 ```bash
-docker pull ghcr.io/joeShuff/ovivio-to-babybuddy:latest
+docker pull ghcr.io/joeshuff/ovivio-to-babybuddy:latest
 ```
 
 Tags follow semver when you push a `v*.*.*` git tag (e.g. `v1.0.0` → `1.0.0`, `1.0`, `1`, `latest`). The `edge` tag tracks the most recent `main` build.
@@ -73,7 +73,7 @@ docker run -d \
   --restart unless-stopped \
   -v $(pwd)/config:/config \
   -v $(pwd)/data:/data \
-  ghcr.io/joeShuff/ovivio-to-babybuddy:latest
+  ghcr.io/joeshuff/ovivio-to-babybuddy:latest
 ```
 
 ## How it works

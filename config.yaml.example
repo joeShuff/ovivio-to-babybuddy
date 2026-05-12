@@ -23,9 +23,6 @@ babybuddy:
 child_map:
   123456: 1   # Ovivio Child ID → Baby Buddy child ID
 
-# How often to check for a new diary (seconds). Default: 3600 (1 hour)
-poll_interval_seconds: 3600
-
 # Apprise notification URLs — add as many as you like.
 # Examples:
 #   Telegram:  tgram://BOT_TOKEN/CHAT_ID
