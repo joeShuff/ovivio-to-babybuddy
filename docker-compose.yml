@@ -1,0 +1,11 @@
+services:
+  ovivio-sync:
+    image: ghcr.io/joeShuff/ovivio-to-babybuddy:latest
+    container_name: ovivio-sync
+    restart: unless-stopped
+    volumes:
+      - ./config:/config        # put your config.yaml here
+      - ./data:/data            # diary JSON cache lives here
+    environment:
+      - CONFIG_PATH=/config/config.yaml
+      - DATA_DIR=/data

@@ -1,0 +1,37 @@
+# ─────────────────────────────────────────────────────────────
+# Ovivio → Baby Buddy sync config
+# ─────────────────────────────────────────────────────────────
+
+ovivio:
+  # Bearer token from Ovivio (refresh this when you get 401 alerts).
+  # To find it: log into the Ovivio parent app in your browser, open DevTools
+  # -> Network tab, look for any request to api.workspace.uk.ovivio.com and
+  # copy the value after "Bearer " in the Authorization header.
+  token: "YOUR_OVIVIO_TOKEN_HERE"
+
+babybuddy:
+  # Base URL of your Baby Buddy instance (no trailing slash)
+  base_url: "http://your-babybuddy-host:8000"
+  # Baby Buddy API token (Settings -> API Key)
+  token: "YOUR_BABYBUDDY_API_TOKEN_HERE"
+  # Type of milk used for bottle feeds.
+  # Must be one of: "breast milk", "formula", "fortified breast milk"
+  bottle_type: "breast milk"
+
+# Mapping of Ovivio child ID (integer) → Baby Buddy child ID (integer)
+# You can add multiple children
+child_map:
+  123456: 1   # Ovivio Child ID → Baby Buddy child ID
+
+# How often to check for a new diary (seconds). Default: 3600 (1 hour)
+poll_interval_seconds: 3600
+
+# Apprise notification URLs — add as many as you like.
+# Examples:
+#   Telegram:  tgram://BOT_TOKEN/CHAT_ID
+#   Gotify:    gotify://hostname/token
+#   Slack:     slack://TokenA/TokenB/TokenC/
+#   Email:     mailto://user:pass@gmail.com?to=dest@example.com
+# See https://github.com/caronc/apprise/wiki for all supported services.
+apprise_urls:
+  - "tgram://YOUR_BOT_TOKEN/YOUR_CHAT_ID"
