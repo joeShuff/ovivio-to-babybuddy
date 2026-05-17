@@ -2,12 +2,14 @@
 # Ovivio → Baby Buddy sync config
 # ─────────────────────────────────────────────────────────────
 
-ovivio:
-  # Bearer token from Ovivio (refresh this when you get 401 alerts).
-  # To find it: log into the Ovivio parent app in your browser, open DevTools
-  # -> Network tab, look for any request to api.workspace.uk.ovivio.com and
-  # copy the value after "Bearer " in the Authorization header.
-  token: "YOUR_OVIVIO_TOKEN_HERE"
+# IMAP mailbox to watch for Ovivio diary notification emails.
+imap:
+  host: "imap.gmail.com"
+  port: 993
+  username: "you@gmail.com"
+  password: "your-gmail-password"
+  folder: "TAG"        # Gmail label name as shown in IMAP
+  poll_interval_seconds: 300   # Check inbox every 5 minutes
 
 babybuddy:
   # Base URL of your Baby Buddy instance (no trailing slash)

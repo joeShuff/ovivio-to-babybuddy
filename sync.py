@@ -1,18 +1,26 @@
 #!/usr/bin/env python3
 """
 ovivio-to-babybuddy sync script.
-Runs hourly, fetches today's nursery diary from Ovivio and imports
-nappy changes, sleeps, feeding (meals + bottles) into Baby Buddy.
+
+Watches an IMAP inbox for the daily Ovivio diary notification email.
+When the email arrives, extracts the date and auth token from the diary
+link, fetches the diary from the Ovivio API, and imports records into
+Baby Buddy. No long-lived Ovivio token needed — each email carries its own.
 """
 
+import base64
+import email
+import imaplib
 import json
 import logging
 import os
+import re
 import sys
 import time
-from datetime import date, datetime, timezone, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
+from urllib.parse import parse_qs, urlparse
 
 import apprise
 import requests
@@ -53,22 +61,138 @@ def notify(cfg: dict, title: str, body: str) -> None:
     ap.notify(title=title, body=body)
 
 
+# ── IMAP email watching ───────────────────────────────────────────────────────
+
+# Regex to find the diary URL in the email body
+DIARY_URL_RE = re.compile(
+    r'https://[^"\'>\s]*ovivio\.com/my-daily-diary\?[^"\'>\s]+'
+)
+
+
+def extract_diary_link(raw_email: bytes) -> Optional[str]:
+    """Parse a raw email and return the Ovivio diary URL, or None."""
+    msg = email.message_from_bytes(raw_email)
+
+    for part in msg.walk():
+        ct = part.get_content_type()
+        if ct not in ("text/html", "text/plain"):
+            continue
+
+        payload = part.get_payload(decode=True)
+        if not payload:
+            continue
+
+        charset = part.get_content_charset() or "utf-8"
+        try:
+            text = payload.decode(charset, errors="replace")
+        except Exception:
+            text = payload.decode("utf-8", errors="replace")
+
+        # quoted-printable sometimes splits URLs across lines
+        text = text.replace("=\n", "").replace("=3D", "=").replace("\r\n", "")
+
+        match = DIARY_URL_RE.search(text)
+        if match:
+            return match.group(0)
+
+    return None
+
+
+def parse_diary_url(url: str) -> tuple[Optional[date], Optional[str]]:
+    """Extract (diary_date, bearer_token) from the Ovivio diary URL."""
+    parsed = urlparse(url)
+    qs = parse_qs(parsed.query)
+
+    date_str = qs.get("date", [None])[0]
+    token = qs.get("t", [None])[0]
+
+    if not date_str or not token:
+        return None, None
+
+    try:
+        diary_date = date.fromisoformat(date_str)
+    except ValueError:
+        return None, None
+
+    # The t= param is base64(JWT) — decode to get the raw JWT bearer token
+    try:
+        padded = token + "=" * (4 - len(token) % 4)
+        raw_jwt = base64.b64decode(padded).decode("utf-8")
+    except Exception:
+        raw_jwt = token  # use as-is if decoding fails
+
+    return diary_date, raw_jwt
+
+
+def check_inbox(cfg: dict) -> list[tuple[date, str]]:
+    """
+    Connect to IMAP, find unread Ovivio diary emails, mark them read,
+    and return a list of (diary_date, token) tuples.
+    """
+    imap_cfg = cfg["imap"]
+    host = imap_cfg["host"]
+    port = int(imap_cfg.get("port", 993))
+    username = imap_cfg["username"]
+    password = imap_cfg["password"]
+    folder = imap_cfg.get("folder", "INBOX")
+
+    results = []
+
+    try:
+        imap = imaplib.IMAP4_SSL(host, port)
+        imap.login(username, password)
+        imap.select(f'"{folder}"')
+
+        _, data = imap.search(None, f'(UNSEEN)')
+        uids = data[0].split()
+
+        if not uids:
+            imap.logout()
+            return []
+
+        log.info("Found %d unread Ovivio email(s)", len(uids))
+
+        for uid in uids:
+            _, msg_data = imap.fetch(uid, "(RFC822)")
+            raw = msg_data[0][1]
+
+            # Mark as read regardless of outcome so we don't reprocess
+            imap.store(uid, "+FLAGS", "\\Seen")
+
+            url = extract_diary_link(raw)
+            if not url:
+                log.warning("Could not find diary URL in email uid=%s", uid.decode())
+                continue
+
+            diary_date, token = parse_diary_url(url)
+            if not diary_date or not token:
+                log.warning("Could not parse date/token from URL: %s", url[:80])
+                continue
+
+            log.info("Diary email found for %s", diary_date)
+            results.append((diary_date, token))
+
+        imap.logout()
+
+    except imaplib.IMAP4.error as exc:
+        log.error("IMAP error: %s", exc)
+        notify(cfg, "⚠️ IMAP error", f"Could not connect to mailbox: {exc}")
+
+    return results
+
+
 # ── Ovivio API ────────────────────────────────────────────────────────────────
 
 OVIVIO_DIARY_URL = "https://api.workspace.uk.ovivio.com/my-daily-diary"
 
 
-def fetch_diary(cfg: dict, ovivio_child_id: int, for_date: date) -> Optional[dict]:
-    """Return parsed diary JSON for the given child, or None if not available yet.
-
-    The endpoint returns diary entries for the authenticated user's children;
-    we filter down to the requested child by ID after fetching.
-    """
+def fetch_diary(ovivio_child_id: int, for_date: date, token: str) -> Optional[dict]:
+    """Fetch diary from Ovivio using the token extracted from the email."""
     params = {
         "from": f"{for_date.isoformat()}T00:00:00.000Z",
-        "to": f"{for_date.isoformat()}T23:59:59.999Z",
+        "to":   f"{for_date.isoformat()}T23:59:59.999Z",
     }
-    headers = {"Authorization": f"Bearer {cfg['ovivio']['token']}"}
+    headers = {"Authorization": f"Bearer {token}"}
     try:
         resp = requests.get(OVIVIO_DIARY_URL, headers=headers, params=params, timeout=30)
     except requests.RequestException as exc:
@@ -76,12 +200,11 @@ def fetch_diary(cfg: dict, ovivio_child_id: int, for_date: date) -> Optional[dic
         return None
 
     if resp.status_code == 401:
-        log.error("Ovivio returned 401 – token may have expired")
-        notify(cfg, "⚠️ Ovivio token expired", "The Ovivio API returned 401. Please refresh your token.")
+        log.error("Ovivio returned 401 — email token may have expired")
         return None
 
     if resp.status_code == 404:
-        log.info("No diary entry yet for %s (404)", for_date)
+        log.info("No diary entry for %s (404)", for_date)
         return None
 
     if not resp.ok:
@@ -89,9 +212,6 @@ def fetch_diary(cfg: dict, ovivio_child_id: int, for_date: date) -> Optional[dic
         return None
 
     data = resp.json()
-
-    # The response may contain data for multiple children — filter to ours.
-    # We support both a top-level list and a single-child envelope.
     child_data = _extract_child_data(data, ovivio_child_id)
     if child_data is None:
         log.info("Child %s not found in diary response for %s", ovivio_child_id, for_date)
@@ -165,21 +285,6 @@ def bb_post(cfg: dict, endpoint: str, payload: dict) -> bool:
     return False
 
 
-def bb_get_existing(cfg: dict, endpoint: str, child_id: int, for_date: date) -> list:
-    """Fetch existing records for today to detect duplicates."""
-    base = cfg["babybuddy"]["base_url"].rstrip("/")
-    url = f"{base}/api/{endpoint}/"
-    headers = {"Authorization": f"Token {cfg['babybuddy']['token']}"}
-    params = {"child": child_id, "date": for_date.isoformat()}
-    try:
-        resp = requests.get(url, headers=headers, params=params, timeout=30)
-        if resp.ok:
-            return resp.json().get("results", [])
-    except requests.RequestException:
-        pass
-    return []
-
-
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
 def ms_to_time(ms: int) -> str:
@@ -193,11 +298,6 @@ def ms_to_time(ms: int) -> str:
 
 def iso_to_datetime(ts: str) -> datetime:
     return datetime.fromisoformat(ts)
-
-
-def datetime_for_date(for_date: date, time_str: str) -> str:
-    """Combine a date and HH:MM:SS into an ISO datetime string (UTC)."""
-    return f"{for_date.isoformat()}T{time_str}Z"
 
 
 AMOUNT_LABELS = {
@@ -227,11 +327,10 @@ MEAL_TYPE_LABELS = {
     "SUPPER": "Supper",
 }
 
-# Nappy type → (wet, solid) booleans matching BB DiaperChange schema
 NAPPY_TYPE_MAP = {
-    "WET": (True, False),
+    "WET":   (True,  False),
     "DIRTY": (False, True),
-    "BOTH": (True, True),
+    "BOTH":  (True,  True),
     "CLEAN": (False, False),
 }
 
@@ -276,12 +375,12 @@ def process_sleep(record: dict, bb_child_id: int, cfg: dict) -> bool:
     notes = f"Nursery Nap: {sleep.get('comments') or 'No Comments'}"
 
     # Ovivio stores startTime/endTime as ms since midnight in local time.
-    # We use the system timezone to interpret them, then convert to UTC for Baby Buddy.
+    # Use the system timezone to interpret them, then convert to UTC for Baby Buddy.
     recorded_at = iso_to_datetime(sleep["recordedAt"])
-    local_date = recorded_at.astimezone().date()  # system local date
+    local_date = recorded_at.astimezone().date()
     local_midnight = datetime(local_date.year, local_date.month, local_date.day).astimezone()
     start_utc = (local_midnight + timedelta(milliseconds=start_ms)).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    end_utc = (local_midnight + timedelta(milliseconds=end_ms)).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    end_utc   = (local_midnight + timedelta(milliseconds=end_ms)).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     payload = {
         "child": bb_child_id,
@@ -357,15 +456,17 @@ def diary_file_path(for_date: date, ovivio_child_id: int) -> Path:
     return DATA_DIR / f"diary_{ovivio_child_id}_{for_date.isoformat()}.json"
 
 
-def sync_child(cfg: dict, ovivio_child_id: int, bb_child_id: int, for_date: date) -> None:
+def sync_child(cfg: dict, ovivio_child_id: int, bb_child_id: int,
+               for_date: date, token: str) -> None:
     diary_path = diary_file_path(for_date, ovivio_child_id)
 
     if diary_path.exists():
-        log.info("Diary already processed for child %s on %s – skipping", ovivio_child_id, for_date)
+        log.info("Diary already processed for child %s on %s – skipping",
+                 ovivio_child_id, for_date)
         return
 
     log.info("Fetching diary for child %s on %s …", ovivio_child_id, for_date)
-    diary = fetch_diary(cfg, ovivio_child_id, for_date)
+    diary = fetch_diary(ovivio_child_id, for_date, token)
     if diary is None:
         return
 
@@ -402,45 +503,39 @@ def sync_child(cfg: dict, ovivio_child_id: int, bb_child_id: int, for_date: date
     notify(cfg, f"🍼 Nursery diary imported for {child_name}", summary)
 
 
-def run_once(cfg: dict) -> None:
-    today = date.today()
+def process_emails(cfg: dict) -> None:
+    """Check inbox and process any diary emails found."""
+    emails = check_inbox(cfg)
+    if not emails:
+        log.info("No emails")
+        return
+
     child_map: dict = cfg.get("child_map", {})
     if not child_map:
         log.error("No child_map entries in config")
         return
-    for ovivio_id_str, bb_child_id in child_map.items():
-        ovivio_child_id = int(ovivio_id_str)
-        sync_child(cfg, ovivio_child_id, bb_child_id, today)
+
+    for diary_date, token in emails:
+        for ovivio_id_str, bb_child_id in child_map.items():
+            ovivio_child_id = int(ovivio_id_str)
+            sync_child(cfg, ovivio_child_id, bb_child_id, diary_date, token)
 
 
-def seconds_until_next_hour() -> int:
-    """Return the number of seconds until the top of the next hour."""
-    now = datetime.now()
-    seconds_past = now.minute * 60 + now.second
-    return 3600 - seconds_past
-
+# ── Main loop ─────────────────────────────────────────────────────────────────
 
 def main() -> None:
-    log.info("Ovivio → Baby Buddy sync starting")
+    log.info("Ovivio → Baby Buddy sync starting (IMAP mode)")
     cfg = load_config()
 
-    # Run immediately on startup
-    try:
-        run_once(cfg)
-    except Exception as exc:
-        log.exception("Unexpected error during sync: %s", exc)
+    poll_seconds = int(cfg.get("imap", {}).get("poll_interval_seconds", 300))
+    log.info("Watching inbox every %ds for Ovivio diary emails …", poll_seconds)
 
-    # Then run on the hour, every hour
     while True:
-        wait = seconds_until_next_hour()
-        now = datetime.now()
-        next_hour = (now.hour + 1) % 24
-        log.info("Next sync at %02d:00 (in %ds) …", next_hour, wait)
-        time.sleep(wait)
         try:
-            run_once(cfg)
+            process_emails(cfg)
         except Exception as exc:
-            log.exception("Unexpected error during sync: %s", exc)
+            log.exception("Unexpected error: %s", exc)
+        time.sleep(poll_seconds)
 
 
 if __name__ == "__main__":
