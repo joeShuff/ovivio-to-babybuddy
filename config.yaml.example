@@ -10,6 +10,9 @@ imap:
   password: "your-gmail-password"
   folder: "TAG"        # Gmail label name as shown in IMAP
   poll_interval_seconds: 300   # Check inbox every 5 minutes
+  window_start: "17:00"        # Start checking at this time (24h local time)
+  window_end: "19:00"          # Stop checking after this time
+
 
 babybuddy:
   # Base URL of your Baby Buddy instance (no trailing slash)

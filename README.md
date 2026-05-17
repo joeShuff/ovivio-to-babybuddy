@@ -1,13 +1,17 @@
 # ovivio-to-babybuddy
 
-Automatically syncs your child's nursery diary from [Ovivio](https://ovivio.com) into [Baby Buddy](https://github.com/babybuddy/babybuddy) every hour.
+> **AI Disclosure:** This project was developed with the assistance of [Claude](https://claude.ai) (Anthropic). All code has been fully reviewed and tested by a human developer.
+
+Automatically syncs your child's nursery diary from [Ovivio](https://ovivio.com) into [Baby Buddy](https://github.com/babybuddy/babybuddy).
+
+When Ovivio sends the daily diary notification email, this script detects it, extracts the auth token from the link inside, fetches the diary from the API, and imports it into Baby Buddy. No long-lived Ovivio tokens to manage — each email carries its own.
 
 ## What gets imported
 
 | Ovivio record | Baby Buddy endpoint | Notes |
 |---|---|---|
 | `nappy-change` | `/api/changes/` | Maps to `wet`/`solid` booleans. Nappy rash and cream flagged in notes. |
-| `sleep-record` | `/api/sleep/` | Marked as nap. Skipped if `didNotSleep`. |
+| `sleep-record` | `/api/sleep/` | Marked as nap. Skipped if `didNotSleep`. Sleep times converted from local time to UTC. |
 | `eating-record` | `/api/feedings/` | Type: `solid food`. Food names and ALL/MOST/SOME amounts in notes. Meal label (Breakfast, Lunch, etc.) included. |
 | `bottle-feed-record` | `/api/feedings/` | Type configurable (default: `breast milk`). Amount converted from oz to ml. |
 | `attendance-*` | _(skipped)_ | |
@@ -17,14 +21,33 @@ Automatically syncs your child's nursery diary from [Ovivio](https://ovivio.com)
 Images are published to GitHub Container Registry on every push to `main` and on version tags:
 
 ```bash
-docker pull ghcr.io/joeshuff/ovivio-to-babybuddy:latest
+docker pull ghcr.io/joeshuff/ovivio-to-babybuddy:edge
 ```
 
 Tags follow semver when you push a `v*.*.*` git tag (e.g. `v1.0.0` → `1.0.0`, `1.0`, `1`, `latest`). The `edge` tag tracks the most recent `main` build.
 
 ## Setup
 
-### 1. Create your config
+### 1. Set up a Gmail filter
+
+The script watches your Gmail inbox via IMAP for the Ovivio diary notification email. Set up a filter to automatically label those emails so the script can find them.
+
+In Gmail:
+
+1. Go to **Settings → See all settings → Filters and Blocked Addresses → Create a new filter**
+2. Use the following search — replace `{Child Name}` with your child's name:
+   ```
+   from:(noreply@uk.ovivio.com) subject:({Child Name}'s)
+   ```
+3. Click **Create filter**
+4. Tick **Apply the label** and create a new label, e.g. `Baby Diary`
+5. Click **Create filter**
+
+The label name you choose is what goes in the `folder` config item.
+
+Enable IMAP in **Settings → See all settings → Forwarding and POP/IMAP → IMAP access**. For the password I recommend using an [app password](`myaccount.google.com/apppasswords`) if you have 2-Step Verification enabled.
+
+### 2. Create your config
 
 ```bash
 mkdir config data
@@ -34,8 +57,15 @@ cp config.yaml.example config/config.yaml
 Edit `config/config.yaml`:
 
 ```yaml
-ovivio:
-  token: "YOUR_OVIVIO_TOKEN_HERE"
+imap:
+  host: "imap.gmail.com"
+  port: 993
+  username: "you@gmail.com"
+  password: "your-gmail-password"
+  folder: "Gmail Label"        # The Gmail label you created in step 1
+  poll_interval_seconds: 300   # How often to check within the window (seconds)
+  window_start: "17:00"        # Start checking at this time (24h local time)
+  window_end: "19:00"          # Stop checking after this time
 
 babybuddy:
   base_url: "http://your-babybuddy-host:8000"
@@ -45,44 +75,52 @@ babybuddy:
 child_map:
   123456: 1   # Ovivio child ID → Baby Buddy child ID
 
-poll_interval_seconds: 3600
-
 apprise_urls:
   - "tgram://YOUR_BOT_TOKEN/YOUR_CHAT_ID"
 ```
 
 **Finding your IDs:**
 
-- **Ovivio child ID** — visible in the diary JSON (`child.id`), or intercept a request in browser DevTools
-- **Ovivio token** — open the Ovivio parent app in your browser, DevTools → Network, look for any request to `api.workspace.uk.ovivio.com` and copy the value after `Bearer ` in the Authorization header
-- **Baby Buddy child ID** — visible in the Baby Buddy admin panel or API (`/api/children/`)
+- **Ovivio child ID** — open the Ovivio parent app in your browser, DevTools → Network, inspect any diary API request and look for `child.id` in the response
+- **Baby Buddy child ID** — visible in the Baby Buddy admin panel or via `/api/children/`
 - **Baby Buddy token** — Admin panel → Settings → API Key
 
-### 2. Run with Docker Compose
+### 3. Set the container timezone
+
+Sleep times in Ovivio are stored in local time. Add your timezone to `docker-compose.yml` so they convert correctly to UTC:
+
+```yaml
+environment:
+  - TZ=Europe/London
+```
+
+### 4. Run with Docker Compose
 
 ```bash
 docker compose up -d
 docker compose logs -f
 ```
 
-### 3. Run with plain Docker
+### 5. Run with plain Docker
 
 ```bash
 docker run -d \
   --name ovivio-sync \
   --restart unless-stopped \
+  -e TZ=Europe/London \
   -v $(pwd)/config:/config \
   -v $(pwd)/data:/data \
-  ghcr.io/joeshuff/ovivio-to-babybuddy:latest
+  ghcr.io/joeshuff/ovivio-to-babybuddy:edge
 ```
 
 ## How it works
 
-1. Every hour (configurable via `poll_interval_seconds`) the script fetches today's diary from Ovivio for each child in `child_map`.
-2. If the diary is empty (no records yet — normal early in the day), it waits and retries next cycle.
-3. Once records are present, they are processed and posted to Baby Buddy.
-4. The diary JSON is written to `/data/diary_{child_id}_{date}.json` **only after successful processing**. On subsequent runs that file's existence means the day is done — the script skips entirely rather than reprocessing.
-5. You receive an Apprise notification on successful import and immediately on a 401 token expiry.
+1. Outside the check window the script sleeps, waking every minute to check the time. Inside the window (configurable via `window_start` and `window_end`) it connects to the IMAP inbox every `poll_interval_seconds` and checks for unread emails.
+2. When it finds one, it extracts the diary date and auth token from the "View your child's diary" link inside the email.
+3. It uses that token to fetch the diary from the Ovivio API for that specific date.
+4. Records are processed and posted to Baby Buddy.
+5. The diary JSON is written to `/data/diary_{child_id}_{date}.json` only after successful processing. If that file already exists on a future run, the day is skipped entirely.
+6. You receive an Apprise notification on successful import.
 
 ## Nappy mapping
 
@@ -93,17 +131,8 @@ docker run -d \
 | `BOTH` | ✓ | ✓ |
 | `CLEAN` | | |
 
-## Token refresh
-
-Ovivio tokens expire periodically. When they do you'll get an Apprise alert straight away. To refresh:
-
-1. Log into the Ovivio parent app in your browser.
-2. Open DevTools → Network tab.
-3. Find any request to `api.workspace.uk.ovivio.com` and copy the value after `Bearer ` in the Authorization header.
-4. Update `ovivio.token` in `config/config.yaml`.
-5. Restart the container: `docker compose restart`
-
 ## Multiple children
+
 Not been able to test this as I only have one child in the Ovivio system right now.
 
 Add each child to `child_map`:
@@ -114,7 +143,7 @@ child_map:
   654321: 2   # Child B
 ```
 
-Each child gets their own diary cache file and is processed independently.
+Each child gets their own diary cache file and is processed independently. The diary email token appears to be scoped to the authenticated parent so should cover all children linked to your account.
 
 ## Notifications
 

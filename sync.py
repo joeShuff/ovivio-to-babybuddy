@@ -143,7 +143,7 @@ def check_inbox(cfg: dict) -> list[tuple[date, str]]:
         imap.login(username, password)
         imap.select(f'"{folder}"')
 
-        _, data = imap.search(None, f'(UNSEEN)')
+        _, data = imap.search(None, "UNSEEN")
         uids = data[0].split()
 
         if not uids:
@@ -523,19 +523,36 @@ def process_emails(cfg: dict) -> None:
 
 # ── Main loop ─────────────────────────────────────────────────────────────────
 
+def in_check_window(cfg: dict) -> bool:
+    """Return True if the current local time is within the configured check window."""
+    imap_cfg = cfg.get("imap", {})
+    window_start = imap_cfg.get("window_start", "17:00")
+    window_end   = imap_cfg.get("window_end",   "19:00")
+    now = datetime.now().strftime("%H:%M")
+    return window_start <= now <= window_end
+
+
 def main() -> None:
     log.info("Ovivio → Baby Buddy sync starting (IMAP mode)")
     cfg = load_config()
 
-    poll_seconds = int(cfg.get("imap", {}).get("poll_interval_seconds", 300))
-    log.info("Watching inbox every %ds for Ovivio diary emails …", poll_seconds)
+    imap_cfg = cfg.get("imap", {})
+    poll_seconds = int(imap_cfg.get("poll_interval_seconds", 300))
+    window_start = imap_cfg.get("window_start", "17:00")
+    window_end   = imap_cfg.get("window_end",   "19:00")
+    log.info("Check window: %s–%s, polling every %ds", window_start, window_end, poll_seconds)
 
     while True:
-        try:
-            process_emails(cfg)
-        except Exception as exc:
-            log.exception("Unexpected error: %s", exc)
-        time.sleep(poll_seconds)
+        if in_check_window(cfg):
+            try:
+                process_emails(cfg)
+            except Exception as exc:
+                log.exception("Unexpected error: %s", exc)
+            time.sleep(poll_seconds)
+        else:
+            now = datetime.now().strftime("%H:%M")
+            log.debug("Outside check window (%s), sleeping 60s …", now)
+            time.sleep(60)
 
 
 if __name__ == "__main__":
