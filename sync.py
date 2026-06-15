@@ -331,7 +331,7 @@ MEAL_TYPE_LABELS = {
 
 NAPPY_TYPE_MAP = {
     "WET":   (True,  False),
-    "DIRTY": (False, True),
+    "SOILED": (False, True),
     "BOTH":  (True,  True),
     "CLEAN": (False, False),
 }
