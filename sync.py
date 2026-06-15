@@ -306,6 +306,8 @@ AMOUNT_LABELS = {
     "SOME": "ate some",
     "LITTLE": "ate a little",
     "NONE": "ate none",
+    "HALF": "ate half",
+    "OVER": "ate more than one portion"
 }
 
 
