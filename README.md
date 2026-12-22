@@ -6,6 +6,8 @@ Automatically syncs your child's nursery diary from [Ovivio](https://ovivio.com)
 
 When Ovivio sends the daily diary notification email, this script detects it, extracts the auth token from the link inside, fetches the diary from the API, and imports it into Baby Buddy. No long-lived Ovivio tokens to manage — each email carries its own.
 
+It can also download your child's golden moments, with their photos and videos. This is optional and needs your Ovivio login.
+
 ## What gets imported
 
 | Ovivio record | Baby Buddy endpoint | Notes |
@@ -121,6 +123,26 @@ docker run -d \
 4. Records are processed and posted to Baby Buddy.
 5. The diary JSON is written to `/data/diary_{child_id}_{date}.json` only after successful processing. If that file already exists on a future run, the day is skipped entirely.
 6. You receive an Apprise notification on successful import.
+
+## Golden moments
+
+The token in the diary email isn't allowed to read golden moments, so this part logs in with your Ovivio parent app email and password. Add them to `config.yaml` to turn it on:
+
+```yaml
+ovivio:
+  email: "you@example.com"
+  password: "your-ovivio-password"
+```
+
+Once a day, at the start of the check window, the script saves any new golden moments for the children in `child_map`. It doesn't wait for a diary email. The first run downloads every past golden moment, so it can take a while.
+
+```
+/data/golden_moments/{child_id}/{date}_{id}/
+  moment.json    # full details from Ovivio
+  01.jpg         # photos and videos
+```
+
+They are saved to disk only, not sent to Baby Buddy. If a moment fails to download, it is tried again the next day.
 
 ## Nappy mapping
 
