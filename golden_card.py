@@ -1,6 +1,7 @@
 """Draws a picture of a golden moment: a photo with the date, name, activity and notes below."""
 
 import io
+import math
 import re
 from datetime import datetime
 from pathlib import Path
@@ -18,7 +19,7 @@ SOFTWARE_TAG = 0x0131
 
 WIDTH, HEIGHT, PHOTO_HEIGHT, MARGIN = 1080, 1350, 740, 70
 LINE_SPACING = 1.42
-GOLD, DARK, GREY = "#e0a82e", "#2b2b2b", "#777777"
+GOLD, DARK_GOLD, DARK, GREY = "#e0a82e", "#a87412", "#2b2b2b", "#777777"
 
 EMOJI = re.compile("([\U0001F000-\U0001FAFF\u2600-\u27BF\u2B50\u2B55])")
 INVISIBLE = re.compile("[\u200d\ufe0e\ufe0f]")  # emoji joiners and style marks
@@ -64,6 +65,22 @@ def draw_line(im: Image.Image, x: float, y: float, text: str, f, fill: str) -> N
         else:
             draw.text((x, y), part, font=f, fill=fill)
         x += text_width(part, f)
+
+
+def draw_title(im: Image.Image, y: int, size: int) -> None:
+    """A gold star followed by "Golden Moment"."""
+    big = size * 4  # drawn large and shrunk, for smooth edges
+    star = Image.new("L", (big, big))
+    points = []
+    for n in range(10):
+        radius = big / 2 * (0.45 if n % 2 else 1)
+        angle = n * math.pi / 5
+        points.append((big / 2 + radius * math.sin(angle), big / 2 - radius * math.cos(angle)))
+    ImageDraw.Draw(star).polygon(points, fill=255)
+    star = star.resize((size, size), Image.LANCZOS)
+    im.paste(GOLD, (MARGIN, y), star)
+    ImageDraw.Draw(im).text((MARGIN + size + 14, y + size / 2), "Golden Moment",
+                            font=font(round(size * 0.9), 700), fill=DARK_GOLD, anchor="lm")
 
 
 def photo_panel(photo: Image.Image) -> Image.Image:
@@ -136,7 +153,7 @@ def make_card(moment: dict, folder: Path, video_still: Optional[bytes] = None) -
     parts = sections(moment)
 
     bar = PHOTO_HEIGHT if photo else 0
-    top = bar + 184 if photo else 310
+    top = bar + 254 if photo else 400
     largest = 42 if photo else 60
     for size in range(largest, 41, -2):
         lines, text_height = layout(parts, size)
@@ -149,13 +166,15 @@ def make_card(moment: dict, folder: Path, video_still: Optional[bytes] = None) -
     draw = ImageDraw.Draw(im)
     if photo:
         im.paste(photo_panel(photo), (0, 0))
-        draw.text((MARGIN, bar + 50), day, font=font(46, 700), fill=DARK)
-        draw.text((WIDTH - MARGIN, bar + 54), clock, font=font(42), fill=GREY, anchor="ra")
-        draw.text((MARGIN, bar + 112), name, font=font(36), fill=GREY)
+        draw_title(im, bar + 48, 44)
+        draw.text((MARGIN, bar + 120), day, font=font(46, 700), fill=DARK)
+        draw.text((WIDTH - MARGIN, bar + 124), clock, font=font(42), fill=GREY, anchor="ra")
+        draw.text((MARGIN, bar + 182), name, font=font(36), fill=GREY)
     else:
-        draw.text((MARGIN, 80), day, font=font(58, 700), fill=DARK)
-        draw.text((MARGIN, 156), clock, font=font(46), fill=GREY)
-        draw.text((MARGIN, 222), name, font=font(40), fill=GREY)
+        draw_title(im, 74, 56)
+        draw.text((MARGIN, 170), day, font=font(58, 700), fill=DARK)
+        draw.text((MARGIN, 246), clock, font=font(46), fill=GREY)
+        draw.text((MARGIN, 312), name, font=font(40), fill=GREY)
     draw.rectangle((0, bar, WIDTH, bar + 12), fill=GOLD)
     for y, line, f, fill in lines:
         draw_line(im, MARGIN, top + y, line, f, fill)
