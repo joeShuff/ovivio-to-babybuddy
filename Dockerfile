@@ -8,11 +8,11 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY sync.py .
+COPY sync.py golden_moments.py ./
 
 # Volumes
 # /config  – mount your config.yaml here
-# /data    – diary JSON cache files are written here
+# /data    – diary JSON cache files and golden moments are written here
 
 VOLUME ["/config", "/data"]
 

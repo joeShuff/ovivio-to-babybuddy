@@ -14,6 +14,12 @@ imap:
   window_end: "19:00"          # Stop checking after this time
 
 
+# Optional: your Ovivio parent app login, used only to download golden moments.
+# Leave this out to sync the diary only.
+# ovivio:
+#   email: "you@example.com"
+#   password: "your-ovivio-password"
+
 babybuddy:
   # Base URL of your Baby Buddy instance (no trailing slash)
   base_url: "http://your-babybuddy-host:8000"

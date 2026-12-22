@@ -6,6 +6,8 @@ Watches an IMAP inbox for the daily Ovivio diary notification email.
 When the email arrives, extracts the date and auth token from the diary
 link, fetches the diary from the Ovivio API, and imports records into
 Baby Buddy. No long-lived Ovivio token needed — each email carries its own.
+
+If an Ovivio login is configured, also downloads new golden moments once a day.
 """
 
 import base64
@@ -25,6 +27,8 @@ from urllib.parse import parse_qs, urlparse
 import apprise
 import requests
 import yaml
+
+from golden_moments import sync_golden_moments
 
 # ── Logging ──────────────────────────────────────────────────────────────────
 
@@ -523,6 +527,17 @@ def process_emails(cfg: dict) -> None:
             sync_child(cfg, ovivio_child_id, bb_child_id, diary_date, token)
 
 
+# ── Golden moments ────────────────────────────────────────────────────────────
+
+def process_golden_moments(cfg: dict) -> None:
+    saved, failed = sync_golden_moments(cfg, DATA_DIR)
+    if saved or failed:
+        summary = f"Saved {saved} new golden moments."
+        if failed:
+            summary += f" {failed} failed and will be retried tomorrow."
+        notify(cfg, "🌟 Ovivio golden moments", summary)
+
+
 # ── Main loop ─────────────────────────────────────────────────────────────────
 
 def in_check_window(cfg: dict) -> bool:
@@ -544,12 +559,27 @@ def main() -> None:
     window_end   = imap_cfg.get("window_end",   "19:00")
     log.info("Check window: %s–%s, polling every %ds", window_start, window_end, poll_seconds)
 
+    ovivio_cfg = cfg.get("ovivio") or {}
+    moments_enabled = bool(ovivio_cfg.get("email") and ovivio_cfg.get("password"))
+    moments_last_run: Optional[date] = None
+    log.info("Golden moments: %s", "on" if moments_enabled else "off (no Ovivio login in config)")
+
     while True:
         if in_check_window(cfg):
             try:
                 process_emails(cfg)
             except Exception as exc:
                 log.exception("Unexpected error: %s", exc)
+
+            # Once a day, even if it fails, so a wrong password can't lock the account
+            if moments_enabled and moments_last_run != date.today():
+                moments_last_run = date.today()
+                try:
+                    process_golden_moments(cfg)
+                except Exception as exc:
+                    log.exception("Golden moments failed: %s", exc)
+                    notify(cfg, "⚠️ Ovivio golden moments failed", type(exc).__name__)
+
             time.sleep(poll_seconds)
         else:
             now = datetime.now().strftime("%H:%M")
