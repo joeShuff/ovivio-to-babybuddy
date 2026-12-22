@@ -18,7 +18,7 @@ from urllib.parse import urlparse
 
 import requests
 
-from golden_card import make_card
+from golden_card import is_current, make_card
 
 log = logging.getLogger(__name__)
 
@@ -165,8 +165,8 @@ def save_moment(api: Ovivio, child_id, moment_id, subdomain, folder: Path) -> in
 
 
 def add_card(api: Ovivio, summary: dict, folder: Path) -> None:
-    """Draw card.jpg if it is missing. A failure is logged and tried again on the next run."""
-    if (folder / "card.jpg").exists():
+    """Draw card.jpg if it is missing or has an old design. A failure is logged and tried again on the next run."""
+    if is_current(folder / "card.jpg"):
         return
     try:
         moment = json.loads((folder / "moment.json").read_text(encoding="utf-8"))
