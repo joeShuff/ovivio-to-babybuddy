@@ -5,8 +5,9 @@ LABEL org.opencontainers.image.description="Syncs Ovivio nursery diary to Baby B
 
 WORKDIR /app
 
-# Emoji in golden moment comments
-RUN apt-get update && apt-get install -y --no-install-recommends fonts-noto-color-emoji \
+# Golden moments: emoji for the cards, and exiftool to set photo and video dates
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        fonts-noto-color-emoji libimage-exiftool-perl \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .

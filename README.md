@@ -147,6 +147,8 @@ They are saved to disk only, not sent to Baby Buddy. If a moment fails to downlo
 
 `card.jpg` is drawn by the script itself, with no AI or online service. If there is no photo, it uses a still from the video, or a text-only layout. Moments saved before this was added get a card on the next run. To redraw a card, delete it.
 
+The date taken of every photo, video and card is set to the date and time of the golden moment, so photo libraries sort them correctly when you import them. This replaces any date already in the file. The pictures and videos themselves are not re-encoded.
+
 ## Nappy mapping
 
 | Ovivio type | Baby Buddy `wet` | Baby Buddy `solid` |

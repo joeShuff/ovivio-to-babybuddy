@@ -9,7 +9,10 @@ read these, so this logs in with the parent's email and password.
 import json
 import logging
 import mimetypes
+import os
 import re
+import subprocess
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -177,6 +180,35 @@ def add_card(summary: dict, folder: Path) -> None:
         log.error("Could not draw the card for golden moment %s: %s", summary["id"], type(exc).__name__)
 
 
+def set_dates(folder: Path) -> None:
+    """Set the date of every photo and video to the moment's date, without re-encoding them."""
+    try:
+        moment = json.loads((folder / "moment.json").read_text(encoding="utf-8"))
+        # astimezone() uses the container's TZ, as the diary sync does
+        when = datetime.fromisoformat(moment["observationDate"]).astimezone()
+        # A dated file's modified time matches the moment, so it is skipped next time
+        todo = [f for f in folder.iterdir()
+                if f.suffix not in (".json", ".tmp") and int(f.stat().st_mtime) != int(when.timestamp())]
+        stamp = when.strftime("%Y:%m:%d %H:%M:%S")
+        offset = when.isoformat()[-6:]
+        for file in todo:
+            if (mimetypes.guess_type(file.name)[0] or "").startswith("video/"):
+                # Video dates are stored in UTC; the Keys tag also keeps the time zone
+                tags = ["-api", "QuickTimeUTC=1", "-Keys:CreationDate=" + stamp + offset]
+                tags += [f"-QuickTime:{tag}={stamp}{offset}" for tag in (
+                    "CreateDate", "ModifyDate", "TrackCreateDate", "TrackModifyDate",
+                    "MediaCreateDate", "MediaModifyDate")]
+            else:
+                tags = [f"-EXIF:{tag}={stamp}" for tag in ("DateTimeOriginal", "CreateDate", "ModifyDate")]
+                tags += [f"-EXIF:{tag}={offset}" for tag in (
+                    "OffsetTimeOriginal", "OffsetTimeDigitized", "OffsetTime")]
+            subprocess.run(["exiftool", "-q", "-m", "-overwrite_original", *tags, str(file)],
+                           check=True, capture_output=True, timeout=120)
+            os.utime(file, (when.timestamp(), when.timestamp()))
+    except Exception as exc:
+        log.error("Could not set the dates in %s: %s", folder.name, type(exc).__name__)
+
+
 def sync_golden_moments(cfg: dict, data_dir: Path) -> tuple[int, int]:
     """Save every new golden moment. Returns (saved, failed)."""
     api = Ovivio()
@@ -194,6 +226,7 @@ def sync_golden_moments(cfg: dict, data_dir: Path) -> tuple[int, int]:
             folder = data_dir / "golden_moments" / safe(child_id) / f"{day}_{safe(summary['id'])}"
             if (folder / "moment.json").exists():
                 add_card(summary, folder)
+                set_dates(folder)
                 continue
             try:
                 files = save_moment(api, child_id, summary["id"], subdomain, folder)
@@ -202,6 +235,7 @@ def sync_golden_moments(cfg: dict, data_dir: Path) -> tuple[int, int]:
                 log.error("Could not save golden moment %s: %s", summary["id"], type(exc).__name__)
                 continue
             add_card(summary, folder)
+            set_dates(folder)
             saved += 1
             log.info("Saved golden moment %s (%d media files)", folder.name, files)
     log.info("Golden moments: %d new, %d failed", saved, failed)
