@@ -5,10 +5,15 @@ LABEL org.opencontainers.image.description="Syncs Ovivio nursery diary to Baby B
 
 WORKDIR /app
 
+# Emoji in golden moment comments
+RUN apt-get update && apt-get install -y --no-install-recommends fonts-noto-color-emoji \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY sync.py golden_moments.py ./
+COPY sync.py golden_moments.py golden_card.py ./
+COPY fonts ./fonts
 
 # Volumes
 # /config  – mount your config.yaml here
