@@ -105,14 +105,17 @@ class Ovivio:
         found = rows(self.get(f"v2/children/{child_id}/observations", params, subdomain))
         return next(m for m in found if m["id"] == moment_id)
 
-    def download(self, url: str, dest_stem: Path, mime: str) -> Path:
-        # The app downloads media without a token. Only ever offer the token to Ovivio itself.
+    def fetch(self, url: str) -> requests.Response:
+        # Video stills need the token; photos and videos don't. Only ever offer it to Ovivio itself.
         resp = requests.get(url, stream=True, timeout=TIMEOUT)
         if resp.status_code in (401, 403) and is_ovivio(url):
             resp.close()
             resp = requests.get(url, stream=True, timeout=TIMEOUT,
                                 headers={"Authorization": f"Bearer {self.token}"})
-        with resp:
+        return resp
+
+    def download(self, url: str, dest_stem: Path, mime: str) -> Path:
+        with self.fetch(url) as resp:
             resp.raise_for_status()
             kind = resp.headers.get("Content-Type", "").split(";")[0]
             if not kind.startswith(("image/", "video/")):
@@ -161,7 +164,7 @@ def save_moment(api: Ovivio, child_id, moment_id, subdomain, folder: Path) -> in
     return count
 
 
-def add_card(summary: dict, folder: Path) -> None:
+def add_card(api: Ovivio, summary: dict, folder: Path) -> None:
     """Draw card.jpg if it is missing. A failure is logged and tried again on the next run."""
     if (folder / "card.jpg").exists():
         return
@@ -172,9 +175,9 @@ def add_card(summary: dict, folder: Path) -> None:
         if media and not any((m.get("mimeType") or "").startswith("image/") for m in media):
             url = next((m["videoThumbnail"]["url"] for m in media if m.get("videoThumbnail")), None)
             if url:
-                resp = requests.get(url, timeout=TIMEOUT)
-                resp.raise_for_status()
-                still = resp.content
+                with api.fetch(url) as resp:
+                    resp.raise_for_status()
+                    still = resp.content
         make_card(moment, folder, still)
     except Exception as exc:
         log.error("Could not draw the card for golden moment %s: %s", summary["id"], type(exc).__name__)
@@ -225,7 +228,7 @@ def sync_golden_moments(cfg: dict, data_dir: Path) -> tuple[int, int]:
             day = safe(str(summary.get("observationDate") or "undated")[:10])
             folder = data_dir / "golden_moments" / safe(child_id) / f"{day}_{safe(summary['id'])}"
             if (folder / "moment.json").exists():
-                add_card(summary, folder)
+                add_card(api, summary, folder)
                 set_dates(folder)
                 continue
             try:
@@ -234,7 +237,7 @@ def sync_golden_moments(cfg: dict, data_dir: Path) -> tuple[int, int]:
                 failed += 1
                 log.error("Could not save golden moment %s: %s", summary["id"], type(exc).__name__)
                 continue
-            add_card(summary, folder)
+            add_card(api, summary, folder)
             set_dates(folder)
             saved += 1
             log.info("Saved golden moment %s (%d media files)", folder.name, files)
