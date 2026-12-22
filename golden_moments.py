@@ -15,6 +15,8 @@ from urllib.parse import urlparse
 
 import requests
 
+from golden_card import make_card
+
 log = logging.getLogger(__name__)
 
 API = "https://api.workspace.uk.ovivio.com"
@@ -156,6 +158,25 @@ def save_moment(api: Ovivio, child_id, moment_id, subdomain, folder: Path) -> in
     return count
 
 
+def add_card(summary: dict, folder: Path) -> None:
+    """Draw card.jpg if it is missing. A failure is logged and tried again on the next run."""
+    if (folder / "card.jpg").exists():
+        return
+    try:
+        moment = json.loads((folder / "moment.json").read_text(encoding="utf-8"))
+        media = summary.get("media") or []
+        still = None
+        if media and not any((m.get("mimeType") or "").startswith("image/") for m in media):
+            url = next((m["videoThumbnail"]["url"] for m in media if m.get("videoThumbnail")), None)
+            if url:
+                resp = requests.get(url, timeout=TIMEOUT)
+                resp.raise_for_status()
+                still = resp.content
+        make_card(moment, folder, still)
+    except Exception as exc:
+        log.error("Could not draw the card for golden moment %s: %s", summary["id"], type(exc).__name__)
+
+
 def sync_golden_moments(cfg: dict, data_dir: Path) -> tuple[int, int]:
     """Save every new golden moment. Returns (saved, failed)."""
     api = Ovivio()
@@ -172,6 +193,7 @@ def sync_golden_moments(cfg: dict, data_dir: Path) -> tuple[int, int]:
             day = safe(str(summary.get("observationDate") or "undated")[:10])
             folder = data_dir / "golden_moments" / safe(child_id) / f"{day}_{safe(summary['id'])}"
             if (folder / "moment.json").exists():
+                add_card(summary, folder)
                 continue
             try:
                 files = save_moment(api, child_id, summary["id"], subdomain, folder)
@@ -179,6 +201,7 @@ def sync_golden_moments(cfg: dict, data_dir: Path) -> tuple[int, int]:
                 failed += 1
                 log.error("Could not save golden moment %s: %s", summary["id"], type(exc).__name__)
                 continue
+            add_card(summary, folder)
             saved += 1
             log.info("Saved golden moment %s (%d media files)", folder.name, files)
     log.info("Golden moments: %d new, %d failed", saved, failed)
