@@ -141,9 +141,12 @@ Once a day, at the start of the check window, the script saves any new golden mo
   moment.json    # full details from Ovivio
   01.jpg         # photos and videos
   card.jpg       # picture with the first photo, date, time, staff name, activity and notes
+  note.json      # ID of the Baby Buddy note
 ```
 
-They are saved to disk only, not sent to Baby Buddy. If a moment fails to download, it is tried again the next day.
+If a moment fails to download, it is tried again the next day.
+
+Each golden moment is also added to Baby Buddy as a note, tagged "Golden Moment" and set to the date and time it happened. The note has the staff member's name, the activity and the notes, each with its header. Baby Buddy allows one image per note, so all the photos are combined into one picture. Videos and `card.jpg` aren't included. The first run adds a note for every golden moment, and later runs only add new ones. `note.json` in the moment's folder records that the note was added, so a note you delete in Baby Buddy doesn't come back.
 
 `card.jpg` is drawn by the script itself, with no AI or online service. If there is no photo, it uses a still from the video, or a text-only layout. Cards missing or drawn with an older design are redrawn on the next run. To redraw a card, delete it.
 
