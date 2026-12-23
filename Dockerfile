@@ -13,7 +13,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY sync.py golden_moments.py golden_card.py golden_notes.py ./
+COPY sync.py golden_moments.py golden_card.py golden_notes.py nursery_notes.py ./
 COPY fonts ./fonts
 
 # Volumes

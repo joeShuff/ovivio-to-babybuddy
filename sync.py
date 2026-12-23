@@ -7,7 +7,8 @@ When the email arrives, extracts the date and auth token from the diary
 link, fetches the diary from the Ovivio API, and imports records into
 Baby Buddy. No long-lived Ovivio token needed — each email carries its own.
 
-If an Ovivio login is configured, also downloads new golden moments once a day.
+If an Ovivio login is configured, once a day it also downloads new golden moments
+and adds new accidents, reports and absences to Baby Buddy as notes.
 """
 
 import base64
@@ -29,6 +30,8 @@ import requests
 import yaml
 
 from golden_moments import sync_golden_moments
+from golden_notes import post_note
+from nursery_notes import sync_nursery_notes
 
 # ── Logging ──────────────────────────────────────────────────────────────────
 
@@ -405,6 +408,8 @@ def process_eating(record: dict, bb_child_id: int, cfg: dict) -> bool:
     items = eating.get("items", [])
     recorded_at = iso_to_datetime(eating["recordedAt"]).strftime("%Y-%m-%dT%H:%M:%SZ")
     note = f"{MEAL_TYPE_LABELS.get(meal_type, meal_type)}: {food_note(items)}"
+    if eating.get("comments"):
+        note += f". Comment: {eating['comments']}"
 
     payload = {
         "child": bb_child_id,
@@ -428,9 +433,10 @@ def process_bottle(record: dict, bb_child_id: int, cfg: dict) -> bool:
     amount_oz = bottle.get("amount")
     amount_ml = round(amount_oz * OZ_TO_ML, 1) if amount_oz is not None else None
     bottle_type = cfg.get("babybuddy", {}).get("bottle_type", "breast milk")
-    comments = bottle["comments"] or "No Comments"
 
-    notes = f"Bottle: {amount_oz} oz ({amount_ml} ml)" if amount_oz is not None else "Bottle feed" + f": {comments}"
+    notes = f"Bottle: {amount_oz} oz ({amount_ml} ml)" if amount_oz is not None else "Bottle feed"
+    if bottle.get("comments"):
+        notes += f". Comment: {bottle['comments']}"
 
     payload = {
         "child": bb_child_id,
@@ -445,6 +451,22 @@ def process_bottle(record: dict, bb_child_id: int, cfg: dict) -> bool:
     return bb_post(cfg, "feedings", payload)
 
 
+def process_attendance(record: dict, bb_child_id: int, cfg: dict) -> bool:
+    """Arrival and leaving times aren't imported, but a comment on them becomes a note."""
+    attendance = record["record"]
+    text = f"Attendance: {attendance['comments']}"
+    log.info("  → Attendance comment")
+    try:
+        # post_note skips a note that is already there, as arriving and leaving share one comment
+        when = datetime.fromisoformat(attendance["day"][:10]).astimezone()
+        when += timedelta(milliseconds=attendance.get("startTime") or 0)
+        post_note(cfg, bb_child_id, when, text, "Attendance", None, "")
+        return True
+    except (requests.RequestException, KeyError, ValueError) as exc:
+        log.error("Could not add the attendance comment to Baby Buddy: %s", exc)
+        return False
+
+
 # ── Core sync logic ───────────────────────────────────────────────────────────
 
 PROCESSORS = {
@@ -452,9 +474,11 @@ PROCESSORS = {
     "sleep-record": process_sleep,
     "eating-record": process_eating,
     "bottle-feed-record": process_bottle,
+    "attendance-start-record": process_attendance,
+    "attendance-stop-record": process_attendance,
 }
 
-SKIP_TYPES = {"attendance-start-record", "attendance-stop-record"}
+ATTENDANCE_TYPES = {"attendance-start-record", "attendance-stop-record"}
 
 
 def diary_file_path(for_date: date, ovivio_child_id: int) -> Path:
@@ -481,11 +505,15 @@ def sync_child(cfg: dict, ovivio_child_id: int, bb_child_id: int,
 
     imported = 0
     skipped = 0
+    attendance_comments = set()
 
     for record in records:
         rtype = record.get("type")
-        if rtype in SKIP_TYPES:
-            continue
+        if rtype in ATTENDANCE_TYPES:
+            comment = (record.get("record") or {}).get("comments")
+            if not comment or comment in attendance_comments:
+                continue
+            attendance_comments.add(comment)
         processor = PROCESSORS.get(rtype)
         if processor is None:
             log.debug("Unknown record type '%s', skipping", rtype)
@@ -538,6 +566,18 @@ def process_golden_moments(cfg: dict) -> None:
         notify(cfg, "🌟 Ovivio golden moments", summary)
 
 
+# ── Accidents, reports and absences ───────────────────────────────────────────
+
+def process_nursery_notes(cfg: dict) -> None:
+    added, failed = sync_nursery_notes(cfg, DATA_DIR)
+    if added or failed:
+        parts = [f"{count} {kind}" for kind, count in added.items()]
+        summary = f"Added to Baby Buddy: {', '.join(parts) or 'nothing'}."
+        if failed:
+            summary += f" {failed} failed and will be retried tomorrow."
+        notify(cfg, "📋 Ovivio accidents, reports and absences", summary)
+
+
 # ── Main loop ─────────────────────────────────────────────────────────────────
 
 def in_check_window(cfg: dict) -> bool:
@@ -560,9 +600,9 @@ def main() -> None:
     log.info("Check window: %s–%s, polling every %ds", window_start, window_end, poll_seconds)
 
     ovivio_cfg = cfg.get("ovivio") or {}
-    moments_enabled = bool(ovivio_cfg.get("email") and ovivio_cfg.get("password"))
-    moments_last_run: Optional[date] = None
-    log.info("Golden moments: %s", "on" if moments_enabled else "off (no Ovivio login in config)")
+    login_enabled = bool(ovivio_cfg.get("email") and ovivio_cfg.get("password"))
+    login_last_run: Optional[date] = None
+    log.info("Golden moments, accidents, reports and absences: %s", "on" if login_enabled else "off (no Ovivio login in config)")
 
     while True:
         if in_check_window(cfg):
@@ -572,13 +612,15 @@ def main() -> None:
                 log.exception("Unexpected error: %s", exc)
 
             # Once a day, even if it fails, so a wrong password can't lock the account
-            if moments_enabled and moments_last_run != date.today():
-                moments_last_run = date.today()
-                try:
-                    process_golden_moments(cfg)
-                except Exception as exc:
-                    log.exception("Golden moments failed: %s", exc)
-                    notify(cfg, "⚠️ Ovivio golden moments failed", type(exc).__name__)
+            if login_enabled and login_last_run != date.today():
+                login_last_run = date.today()
+                for name, process in (("golden moments", process_golden_moments),
+                                      ("accidents, reports and absences", process_nursery_notes)):
+                    try:
+                        process(cfg)
+                    except Exception as exc:
+                        log.exception("Ovivio %s failed: %s", name, exc)
+                        notify(cfg, f"⚠️ Ovivio {name} failed", type(exc).__name__)
 
             time.sleep(poll_seconds)
         else:

@@ -56,6 +56,30 @@ def combined_photo(folder: Path) -> Optional[bytes]:
     return out.getvalue()
 
 
+def post_note(cfg: dict, bb_child_id: int, when: datetime, text: str, tag: str,
+              photo: Optional[bytes], filename: str) -> int:
+    """Add a note to Baby Buddy, unless the same one is already there. Returns its ID."""
+    time = when.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    url = cfg["babybuddy"]["base_url"].rstrip("/") + "/api/notes/"
+    headers = {"Authorization": f"Token {cfg['babybuddy']['token']}"}
+
+    # Look first, in case an earlier run added the note but stopped before recording it
+    resp = requests.get(url, headers=headers, timeout=TIMEOUT,
+                        params={"child": bb_child_id, "date": time})
+    resp.raise_for_status()
+    note = next((n for n in resp.json()["results"]
+                 if tag in n["tags"] and n["note"] == text), None)
+    if note is None:
+        resp = requests.post(
+            url, headers=headers, timeout=TIMEOUT,
+            data={"child": bb_child_id, "time": time, "note": text, "tags": tag},
+            files={"image": (filename, photo, "image/jpeg")} if photo else None,
+        )
+        resp.raise_for_status()
+        note = resp.json()
+    return note["id"]
+
+
 def add_note(cfg: dict, bb_child_id: int, folder: Path) -> None:
     """Add the note once. note.json records that it was added, so deleting the note is respected."""
     record = folder / "note.json"
@@ -63,28 +87,10 @@ def add_note(cfg: dict, bb_child_id: int, folder: Path) -> None:
         return
     try:
         moment = json.loads((folder / "moment.json").read_text(encoding="utf-8"))
-        when = datetime.fromisoformat(moment["observationDate"]).astimezone(timezone.utc)
-        time = when.strftime("%Y-%m-%dT%H:%M:%SZ")
-        text = note_text(moment)
-        url = cfg["babybuddy"]["base_url"].rstrip("/") + "/api/notes/"
-        headers = {"Authorization": f"Token {cfg['babybuddy']['token']}"}
-
-        # Look first, in case an earlier run added the note but stopped before recording it
-        resp = requests.get(url, headers=headers, timeout=TIMEOUT,
-                            params={"child": bb_child_id, "date": time})
-        resp.raise_for_status()
-        note = next((n for n in resp.json()["results"]
-                     if TAG in n["tags"] and n["note"] == text), None)
-        if note is None:
-            photo = combined_photo(folder)
-            resp = requests.post(
-                url, headers=headers, timeout=TIMEOUT,
-                data={"child": bb_child_id, "time": time, "note": text, "tags": TAG},
-                files={"image": (f"golden-moment-{moment['id']}.jpg", photo, "image/jpeg")} if photo else None,
-            )
-            resp.raise_for_status()
-            note = resp.json()
-            log.info("Added golden moment %s to Baby Buddy", folder.name)
-        record.write_text(json.dumps({"id": note["id"]}), encoding="utf-8")
+        note_id = post_note(cfg, bb_child_id, datetime.fromisoformat(moment["observationDate"]),
+                            note_text(moment), TAG, combined_photo(folder),
+                            f"golden-moment-{moment['id']}.jpg")
+        record.write_text(json.dumps({"id": note_id}), encoding="utf-8")
+        log.info("Added golden moment %s to Baby Buddy", folder.name)
     except Exception as exc:
         log.error("Could not add golden moment %s to Baby Buddy: %s", folder.name, exc)
