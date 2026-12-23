@@ -19,6 +19,7 @@ from urllib.parse import urlparse
 import requests
 
 from golden_card import is_current, make_card
+from golden_notes import add_note
 
 log = logging.getLogger(__name__)
 
@@ -216,7 +217,7 @@ def sync_golden_moments(cfg: dict, data_dir: Path) -> tuple[int, int]:
     """Save every new golden moment. Returns (saved, failed)."""
     api = Ovivio()
     api.login(cfg["ovivio"]["email"], cfg["ovivio"]["password"])
-    wanted = {str(child_id) for child_id in cfg.get("child_map", {})}
+    wanted = {str(child_id): bb_id for child_id, bb_id in cfg.get("child_map", {}).items()}
 
     saved = failed = 0
     for child in api.children():
@@ -230,6 +231,7 @@ def sync_golden_moments(cfg: dict, data_dir: Path) -> tuple[int, int]:
             if (folder / "moment.json").exists():
                 add_card(api, summary, folder)
                 set_dates(folder)
+                add_note(cfg, wanted[str(child_id)], folder)
                 continue
             try:
                 files = save_moment(api, child_id, summary["id"], subdomain, folder)
@@ -239,6 +241,7 @@ def sync_golden_moments(cfg: dict, data_dir: Path) -> tuple[int, int]:
                 continue
             add_card(api, summary, folder)
             set_dates(folder)
+            add_note(cfg, wanted[str(child_id)], folder)
             saved += 1
             log.info("Saved golden moment %s (%d media files)", folder.name, files)
     log.info("Golden moments: %d new, %d failed", saved, failed)
