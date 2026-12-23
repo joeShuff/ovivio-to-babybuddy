@@ -6,7 +6,7 @@ Automatically syncs your child's nursery diary from [Ovivio](https://ovivio.com)
 
 When Ovivio sends the daily diary notification email, this script detects it, extracts the auth token from the link inside, fetches the diary from the API, and imports it into Baby Buddy. No long-lived Ovivio tokens to manage — each email carries its own.
 
-It can also download your child's golden moments, with their photos and videos. This is optional and needs your Ovivio login.
+It can also download your child's golden moments, with their photos and videos, and add accident forms, reports and absences to Baby Buddy as notes. This is optional and needs your Ovivio login.
 
 ## What gets imported
 
@@ -16,7 +16,7 @@ It can also download your child's golden moments, with their photos and videos. 
 | `sleep-record` | `/api/sleep/` | Marked as nap. Skipped if `didNotSleep`. Sleep times converted from local time to UTC. |
 | `eating-record` | `/api/feedings/` | Type: `solid food`. Food names and ALL/MOST/SOME amounts in notes. Meal label (Breakfast, Lunch, etc.) included. |
 | `bottle-feed-record` | `/api/feedings/` | Type configurable (default: `breast milk`). Amount converted from oz to ml. |
-| `attendance-*` | _(skipped)_ | |
+| `attendance-*` | `/api/notes/` | Only when staff left a comment. Tagged "Attendance". Times aren't imported. |
 
 ## Docker image
 
@@ -151,6 +151,20 @@ Each golden moment is also added to Baby Buddy as a note, tagged "Golden Moment"
 `card.jpg` is drawn by the script itself, with no AI or online service. If there is no photo, it uses a still from the video, or a text-only layout. Cards missing or drawn with an older design are redrawn on the next run. To redraw a card, delete it.
 
 The date taken of every photo, video and card is set to the date and time of the golden moment, so photo libraries sort them correctly when you import them. This replaces any date already in the file. The pictures and videos themselves are not re-encoded.
+
+## Accidents, reports and absences
+
+With the same Ovivio login, the script also adds these to Baby Buddy as notes once a day:
+
+| Ovivio record | Tag | Date of the note |
+|---|---|---|
+| Accidents and incidents, at nursery and at home | `Accident` | When it happened |
+| Reports, such as formative reports | `Nursery Report` | When the nursery approved it |
+| Absences and holidays | `Absence` | The first day. One that hasn't started yet is added once it has |
+
+Notes use the headers from the parent app. If an accident form has photos, they are combined into one picture. The body map isn't included.
+
+The first run adds everything from the past, and later runs only add what's new. Each one is saved in `/data/nursery_notes/{child_id}/{kind}_{id}/`, where `note.json` records that the note was added. A note you delete in Baby Buddy doesn't come back, and later changes in Ovivio aren't copied. If one fails, it is tried again the next day.
 
 ## Nappy mapping
 

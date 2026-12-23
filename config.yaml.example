@@ -14,7 +14,8 @@ imap:
   window_end: "19:00"          # Stop checking after this time
 
 
-# Optional: your Ovivio parent app login, used only to download golden moments.
+# Optional: your Ovivio parent app login, used only to read golden moments,
+# accidents, reports and absences.
 # Leave this out to sync the diary only.
 # ovivio:
 #   email: "you@example.com"
